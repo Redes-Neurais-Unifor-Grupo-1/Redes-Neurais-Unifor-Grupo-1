@@ -1,8 +1,8 @@
-"""Rebuild all report figures/tables from the recorded experiment evidence.
-
-No training takes place here. The six held-out test sets and selected checkpoint
-are checked before figures are written. Call ``python -m src.reporting --root .``.
+"""Resumo: Gera as figuras e tabelas do artigo a partir dos resultados gravados.
+Não treina nada. Antes de desenhar, confere se os resultados são coerentes com o teste fixado e com a seleção.
+Uso: python -m src.reporting --root .
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,6 +18,7 @@ import pandas as pd
 from PIL import Image
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 
+# Ordem das classes, nomes dos seis experimentos, rótulos dos gráficos e cores.
 CLASSES = ["glass", "paper", "cardboard", "plastic", "metal", "trash"]
 RUNS = ["mlp_128", "mlp_128_weighted", "cnn_128", "cnn_128_weighted", "cnn_256", "cnn_512"]
 LABELS = {
@@ -33,6 +34,7 @@ COLORS = ["#126782", "#e8983c", "#743d89"]
 
 
 def _style():
+    """Essa função, define o estilo comum dos gráficos (fonte, tamanhos e fundo branco)."""
     plt.rcParams.update({
         "font.family": "DejaVu Sans", "font.size": 9, "axes.titlesize": 10,
         "axes.labelsize": 9, "xtick.labelsize": 8, "ytick.labelsize": 8,
@@ -43,6 +45,7 @@ def _style():
 
 
 def _save(fig, root: Path, name: str):
+    """Salva a figura em PNG e em PDF na pasta artifacts/figures."""
     target = root / "artifacts" / "figures"
     target.mkdir(parents=True, exist_ok=True)
     for extension in ("png", "pdf"):
@@ -51,12 +54,14 @@ def _save(fig, root: Path, name: str):
 
 
 def _read_json(path: Path):
+    """Lê um JSON e avisa se o arquivo não existir."""
     if not path.is_file():
         raise FileNotFoundError(f"Arquivo necessário ausente: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _image_path(root: Path, path: str) -> Path:
+    """Encontra o caminho de uma imagem dentro do projeto."""
     p = Path(path)
     candidates = [p] if p.is_absolute() else [root / p, root / "data/raw/dataset-resized" / p]
     for candidate in candidates:
@@ -66,6 +71,7 @@ def _image_path(root: Path, path: str) -> Path:
 
 
 def load_data(root: Path):
+    """Lê a auditoria e a divisão e confere colunas, ordem das classes, ausência de vazamento e total de imagens."""
     root = Path(root).resolve()
     audit = _read_json(root / "data/audit.json")
     path = root / "data/splits.csv"
@@ -92,12 +98,13 @@ def load_data(root: Path):
 
 
 def generate_eda(root: Path):
-    """Create data-only figures; requires preparation but no trained checkpoint."""
+    """Gera as figuras só dos dados (distribuição, exemplos e resoluções); não precisa de modelo treinado."""
     root = Path(root).resolve()
     _style()
     audit, splits = load_data(root)
     tables = root / "artifacts/tables"
     tables.mkdir(parents=True, exist_ok=True)
+    # Figura 1: quantidade de imagens por classe em treino, validação e teste.
     counts = pd.crosstab(splits["class_name"], splits["split"]).reindex(index=CLASSES, columns=["train", "val", "test"], fill_value=0)
     counts.assign(total=counts.sum(axis=1)).to_csv(tables / "class_distribution.csv", index_label="class_name")
     fig, ax = plt.subplots(figsize=(7.1, 2.2), layout="constrained")
@@ -111,7 +118,8 @@ def generate_eda(root: Path):
     ax.grid(axis="y", alpha=0.18)
     ax.set_axisbelow(True)
     _save(fig, root, "class_distribution")
-
+    
+    # Figura 2: duas imagens de treino de cada classe (as duas primeiras em ordem de caminho).
     examples = []
     fig, axes = plt.subplots(2, 6, figsize=(7.1, 2.6), layout="constrained")
     for col, class_name in enumerate(CLASSES):
@@ -145,6 +153,7 @@ def generate_eda(root: Path):
 
 
 def _labels(series):
+    """Essa função, converte os rótulos para números de 0 a 5 e confere se todos estão nas seis classes."""
     if pd.api.types.is_numeric_dtype(series):
         result = series.to_numpy(dtype=int)
     else:
@@ -155,6 +164,7 @@ def _labels(series):
 
 
 def load_runs(root: Path, splits: pd.DataFrame):
+    """Essa função, lê os resultados dos seis experimentos e confere se tudo bate antes de gerar as figuras."""
     root = Path(root).resolve()
     selection = _read_json(root / "artifacts/selection.json")
     if selection.get("criterion") != "val_macro_f1":
@@ -165,6 +175,7 @@ def load_runs(root: Path, splits: pd.DataFrame):
     evidence, summary, classwise = {}, [], []
     test = splits[splits["split"] == "test"].set_index("path")
     required_history = {"epoch", "train_loss", "val_loss", "train_accuracy", "val_accuracy", "val_macro_f1", "epoch_seconds"}
+    # Confere se os arquivos do experimento existem e se o histórico está completo.
     for run_id in RUNS:
         folder = root / "artifacts/runs" / run_id
         required = ["config.json", "metrics.json", "history.csv", "best.pt", "test_predictions.csv", "classification_report.csv", "confusion_matrix.csv"]
@@ -177,6 +188,7 @@ def load_runs(root: Path, splits: pd.DataFrame):
             raise ValueError(f"Histórico incompleto: {run_id}")
         if len(history) == 0 or not np.isfinite(history[list(required_history)].to_numpy()).all():
             raise ValueError(f"Histórico vazio ou não finito: {run_id}")
+        # Confere que as previsões cobrem exatamente o teste fixado e que as probabilidades são válidas.
         predictions = pd.read_csv(folder / "test_predictions.csv")
         if predictions["path"].duplicated().any() or set(predictions["path"]) != set(test.index):
             raise ValueError(f"{run_id} não foi avaliado exatamente no teste fixado.")
@@ -190,6 +202,7 @@ def load_runs(root: Path, splits: pd.DataFrame):
             raise ValueError(f"Previsão difere do argmax das probabilidades: {run_id}")
         if not np.allclose(probabilities[np.arange(len(predicted)), predicted], predictions["confidence"], atol=1e-5):
             raise ValueError(f"Confiança difere da probabilidade da classe prevista: {run_id}")
+        # Recalcula acurácia, F1, matriz e relatório por classe e compara com o que foi gravado.
         accuracy = accuracy_score(truth, predicted)
         macro_f1 = f1_score(truth, predicted, labels=range(6), average="macro", zero_division=0)
         if not np.isclose(accuracy, metric["test_accuracy"], atol=1e-7) or not np.isclose(macro_f1, metric["test_macro_f1"], atol=1e-7):
@@ -210,6 +223,7 @@ def load_runs(root: Path, splits: pd.DataFrame):
         evidence[run_id] = {"metrics": metric, "history": history, "predictions": predictions, "matrix": matrix, "config": _read_json(folder / "config.json")}
         summary.append({"run_id": run_id, **metric})
     summary = pd.DataFrame(summary)
+    # Confere que o modelo de selection.json é o de maior F1 macro de validação.
     ranked = summary.sort_values(["val_macro_f1", "val_loss", "run_id"], ascending=[False, True, True])
     if selected != ranked.iloc[0]["run_id"]:
         raise ValueError("O modelo em selection.json difere da seleção por F1 macro de validação.")
@@ -217,6 +231,7 @@ def load_runs(root: Path, splits: pd.DataFrame):
 
 
 def _plot_curve(ax, history, metric, best_epoch, legend=False):
+    """Desenha a curva de treino e de validação (perda ou acurácia) e marca a época do checkpoint salvo."""
     keys = ("train_loss", "val_loss") if metric == "loss" else ("train_accuracy", "val_accuracy")
     for key, color, label in zip(keys, COLORS[:2], ["Treino", "Validação"]):
         ax.plot(history["epoch"], history[key], color=color, label=label, linewidth=1.5)
@@ -231,6 +246,7 @@ def _plot_curve(ax, history, metric, best_epoch, legend=False):
 
 
 def _plot_matrix(ax, matrix, title, fontsize=7):
+    """Desenha a matriz de confusão com contagem e porcentagem por linha (classe real nas linhas)."""
     denominators = matrix.sum(axis=1, keepdims=True)
     percent = np.divide(matrix * 100.0, denominators, out=np.zeros(matrix.shape, dtype=float), where=denominators != 0)
     ax.imshow(percent, vmin=0, vmax=100, cmap="Blues", aspect="auto")
@@ -249,7 +265,7 @@ def _plot_matrix(ax, matrix, title, fontsize=7):
 
 
 def generate_report(root: Path):
-    """Validate recorded evidence and rebuild mandatory figures/CSV tables."""
+    """Confere os resultados gravados e gera todas as figuras e tabelas do artigo."""
     root = Path(root).resolve()
     data = generate_eda(root)
     evidence, summary, classwise, selection = load_runs(root, data["splits"])

@@ -1,4 +1,4 @@
-"""Treina com treino/validação; congela a seleção antes da avaliação de teste."""
+"""Tem o objetivo de treinar os seis modelos só com treino e validação e escolhe o melhor antes de abrir o teste."""
 
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from .models import build_model, parameter_count
 
 
 def train_one(root: Path, config: dict) -> dict:
+    
+    """Essa função, treina um experimento: repete épocas de treino, mede a validação e guarda a melhor versão."""
+
     run = root / "artifacts/runs" / config["id"]
     run.mkdir(parents=True, exist_ok=True)
     config = {
@@ -33,6 +36,7 @@ def train_one(root: Path, config: dict) -> dict:
         "timing_method": "sum of perf_counter epoch durations: training and validation; excludes setup, checkpoint I/O and final prediction export",
         "memory_method": "process RSS sampled every 100 ms throughout the epoch loop including checkpoint I/O; MiB; includes interpreter and mapped cache pages; no workers; CLI isolates each experiment in a process",
     }
+    # Recusa configuração divergente, pula o que já terminou e bloqueia treino depois da seleção congelada.
     config_path = run / "config.json"
     if config_path.exists() and read_json(config_path) != config:
         raise ValueError(f"Configuração existente divergente em {run}. Use uma nova pasta para outro protocolo.")
@@ -46,6 +50,8 @@ def train_one(root: Path, config: dict) -> dict:
     if (root / "artifacts/selection.json").exists():
         raise RuntimeError("Seleção já congelada. Treinamentos posteriores exigem outro diretório experimental.")
     atomic_json(config_path, config)
+
+    # Prepara semente, dados, modelo, otimizador Adam e perda (com pesos de classe só nos ponderados).
     seed_everything(config["seed"], config["threads"])
     train_data = CachedDataset(root, config, "train")
     val_data = CachedDataset(root, config, "val")
@@ -154,6 +160,9 @@ def train_one(root: Path, config: dict) -> dict:
 
 
 def freeze_selection(root: Path) -> dict | None:
+
+    """Essa etapa escolhe o modelo de maior F1 macro de validação e grava o selection.json antes de abrir o teste."""
+
     destination = root / "artifacts/selection.json"
     if destination.exists():
         return read_json(destination)

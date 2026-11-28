@@ -20,8 +20,12 @@ from .common import CLASS_ORDER, EXPECTED_COUNTS, atomic_json, read_json, sha256
 FIELDS = ["path", "label", "class_name", "split", "sha256", "pixel_sha256"]
 
 
+
+
 def write_manifests(root: Path, rows: list[dict]) -> None:
-    """Recusa uma nova divisão incompatível antes de alterar qualquer manifesto."""
+    """Essa etapa, grava os CSVs da divisão (splits, train, val e test).
+    Caso o modelo já foi escolhido (selection.json existe), recusa uma divisão diferente da congelada.
+    """
     subsets = {split: [row for row in rows if row["split"] == split]
                for split in ["train", "val", "test"]}
     selection = root / "artifacts/selection.json"
@@ -44,7 +48,9 @@ def write_manifests(root: Path, rows: list[dict]) -> None:
 
 
 def write_protocol(root: Path) -> dict:
-    """Metadados opacos permitem congelar o teste sem lê-lo durante o treino."""
+
+    """Essa etapa armazena o hash dos CSVs em protocol.json, para provar depois que a divisão não mudou."""
+
     protocol = {f"{split}_manifest_sha256": sha256_file(root / f"data/{split}.csv") for split in ["train", "val", "test"]}
     protocol["class_order"] = CLASS_ORDER
     atomic_json(root / "data/protocol.json", protocol)
@@ -52,10 +58,10 @@ def write_protocol(root: Path) -> dict:
 
 
 def assign_splits(rows: list[dict], seed: int = 42) -> tuple[list[dict], list[dict]]:
-    """Estratifica e troca arquivos da mesma classe para agrupar pixels idênticos.
-
-    As trocas usam somente classe, hash e ordem lexicográfica; preservam exatamente
-    tamanhos e contagens por classe do split inicial, sem consultar resultados.
+    
+    """Divide em 70% treino, 15% validação e 15% teste, mantendo a proporção de classes (semente 42).
+    Caso fotos idênticas caiam em conjuntos diferentes, então troca uma delas por outra imagem da mesma classe,
+    para as cópias ficarem juntas. Os tamanhos e as contagens por classe não mudam.
     """
     rows = [dict(row) for row in sorted(rows, key=lambda item: item["path"])]
     indices = np.arange(len(rows))
@@ -96,6 +102,9 @@ def assign_splits(rows: list[dict], seed: int = 42) -> tuple[list[dict], list[di
 
 
 def duplicate_report(rows: list[dict], key: str) -> list[dict]:
+    
+    """Nessa etapa, lista os grupos de imagens com o mesmo hash e indica se o rótulo diverge dentro do grupo."""
+
     groups = defaultdict(list)
     for row in rows:
         groups[row[key]].append(row)
@@ -108,6 +117,9 @@ def duplicate_report(rows: list[dict], key: str) -> list[dict]:
 
 
 def extract_zip(path: Path, destination: Path) -> None:
+
+    """Nessa etapa extrai o ZIP, recusando arquivos que tentem sair da pasta de destino."""
+
     destination.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path) as archive:
         for member in archive.infolist():
@@ -118,6 +130,9 @@ def extract_zip(path: Path, destination: Path) -> None:
 
 
 def prepare(root: Path, dataset_root: Path, zip_path: Path | None = None) -> dict:
+
+    """Nessa etapa, faz todo o preparo, em quatro partes: auditoria, divisão, congelamento e cache."""
+
     if not dataset_root.exists():
         if zip_path is None or not zip_path.exists():
             raise FileNotFoundError("Extraia dataset-resized.zip em data/raw ou informe --zip.")

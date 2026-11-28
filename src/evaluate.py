@@ -17,6 +17,10 @@ from .models import build_model
 
 
 def evaluate(root: Path) -> list[dict]:
+
+    """Essa função confere a seleção congelada e, só depois, mede cada modelo no teste e em seguida grava os resultados."""
+
+    # Antes de abrir o teste, confere que a seleção existe e é válida e que os dados não foram alterados.
     selection_path = root / "artifacts/selection.json"
     if not selection_path.exists():
         raise RuntimeError("Conclua os seis treinos e congele a seleção antes de abrir o teste.")
@@ -31,6 +35,7 @@ def evaluate(root: Path) -> list[dict]:
         if selection["data_protocol"][f"{split}_manifest_sha256"] != sha256_file(root / f"data/{split}.csv"):
             raise ValueError(f"Manifesto {split} alterado após o congelamento da seleção.")
     # Toda a validação de checkpoints ocorre antes de carregar qualquer imagem de teste.
+    # Para cada modelo: carrega o melhor checkpoint, prevê o teste e grava previsões, matrizes e relatório.
     for config in configs:
         run = root / "artifacts/runs" / config["id"]
         if sha256_file(run / "best.pt") != candidates[config["id"]]["checkpoint_sha256"]:
@@ -65,6 +70,7 @@ def evaluate(root: Path) -> list[dict]:
         test, probabilities = predict(model, dataset, saved_config["batch_size"])
         predictions = probabilities.argmax(axis=1)
         write_csv(run / "test_predictions.csv", prediction_rows(dataset, probabilities))
+        # Matriz de confusão: classe real nas linhas, prevista nas colunas (contagens e porcentagem por linha).
         matrix = confusion_matrix(dataset.labels, predictions, labels=list(range(6)))
         write_csv(run / "confusion_matrix.csv", [
             {"true_class": name, **{predicted: int(matrix[truth, index]) for index, predicted in enumerate(CLASS_ORDER)}}
@@ -75,6 +81,7 @@ def evaluate(root: Path) -> list[dict]:
             {"true_class": name, **{predicted: float(percentages[truth, index]) for index, predicted in enumerate(CLASS_ORDER)}}
             for truth, name in enumerate(CLASS_ORDER)
         ])
+        # Relatório por classe: precisão, recall, F1 e suporte; classe nunca prevista fica com precisão 0.
         report = classification_report(dataset.labels, predictions, labels=list(range(6)), target_names=CLASS_ORDER, output_dict=True, zero_division=0)
         write_csv(run / "classification_report.csv", [
             {"class_name": name, "precision": report[name]["precision"], "recall": report[name]["recall"],
@@ -89,6 +96,7 @@ def evaluate(root: Path) -> list[dict]:
             "zero_division": 0,
         })
         atomic_json(run / "metrics.json", result)
+        # Acrescenta ao resumo a linha deste modelo (validação, teste e custo).
         summary.append({key: result[key] for key in [
             "id", "architecture", "image_width", "image_height", "weighted",
             "val_accuracy", "val_macro_f1", "val_loss", "test_accuracy", "test_macro_f1",

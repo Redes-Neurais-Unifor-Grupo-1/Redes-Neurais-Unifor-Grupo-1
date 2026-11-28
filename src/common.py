@@ -17,6 +17,7 @@ import psutil
 import torch
 from sklearn.metrics import accuracy_score, f1_score
 
+# Ordem fixa das classes (rótulos 0 a 5) e contagens esperadas do TrashNet, usadas na auditoria.
 CLASS_ORDER = ["glass", "paper", "cardboard", "plastic", "metal", "trash"]
 EXPECTED_COUNTS = [501, 594, 403, 482, 410, 137]
 
@@ -26,6 +27,7 @@ def utc_now() -> str:
 
 
 def sha256_file(path: Path) -> str:
+    """Calcula o hash SHA-256 de um arquivo, lendo em blocos de 1 MB."""  
     result = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -34,6 +36,7 @@ def sha256_file(path: Path) -> str:
 
 
 def atomic_json(path: Path, data) -> None:
+    """Grava o JSON num arquivo temporário e só depois troca pelo definitivo, para não deixar arquivo pela metade."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -49,6 +52,7 @@ def read_json(path: Path):
 
 
 def atomic_torch_save(path: Path, data) -> None:
+    """Salva o checkpoint do modelo com o mesmo cuidado: arquivo temporário e troca no final."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     torch.save(data, temporary)
@@ -56,6 +60,7 @@ def atomic_torch_save(path: Path, data) -> None:
 
 
 def write_csv(path: Path, rows: list[dict], fieldnames=None) -> None:
+     """Grava um CSV com o mesmo cuidado: arquivo temporário e troca no final."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if fieldnames is None:
         fieldnames = list(rows[0]) if rows else []
@@ -73,6 +78,8 @@ def read_rows(path: Path) -> list[dict]:
 
 
 def experiments(root: Path) -> list[dict]:
+    """Essa função, lê as configurações dos seis experimentos (valores comuns mais o que é específico de cada um)
+    e recusa campos que o código não implementa."""
     data = read_json(root / "configs/experiments.json")
     configs = [{**data["protocol"], **item} for item in data["experiments"]]
     # Estes campos descrevem escolhas fixas da implementação, não opções que
@@ -99,6 +106,7 @@ def experiments(root: Path) -> list[dict]:
 
 
 def seed_everything(seed: int, threads: int) -> None:
+    """Fixa as sementes e o número de threads para o treino ser reproduzível."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -111,6 +119,7 @@ def seed_everything(seed: int, threads: int) -> None:
 
 
 def hardware_info() -> dict:
+    """Coleta processador, memória e versões de Python e PyTorch, que são gravadas junto com as métricas."""
     cpu = platform.processor()
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.exists():
@@ -133,6 +142,7 @@ def hardware_info() -> dict:
 
 
 def class_weights(labels) -> torch.Tensor:
+    """Peso de cada classe na perda: N / (6 x imagens da classe no treino). Classes menores pesam mais."""
     counts = np.bincount(np.asarray(labels, dtype=np.int64), minlength=6)
     if len(counts) != 6 or np.any(counts == 0):
         raise ValueError("O treino deve conter todas as seis classes.")
@@ -161,6 +171,7 @@ class CachedDataset:
         return len(self.rows)
 
     def batches(self, batch_size: int, order=None):
+        """Entrega as imagens em lotes, já no formato do PyTorch e com pixels entre 0 e 1."""
         if order is None:
             order = np.arange(len(self))
         for start in range(0, len(order), batch_size):
@@ -173,6 +184,7 @@ class CachedDataset:
 
 
 def metrics(y_true, y_pred) -> dict:
+    """Calcula a acurácia e o F1 macro (média simples do F1 das 6 classes; classe nunca prevista conta zero)."""
     return {
         "accuracy": float(accuracy_score(y_true, y_pred)),
         "macro_f1": float(f1_score(y_true, y_pred, labels=list(range(6)), average="macro", zero_division=0)),
@@ -181,6 +193,7 @@ def metrics(y_true, y_pred) -> dict:
 
 @torch.inference_mode()
 def predict(model, dataset: CachedDataset, batch_size: int) -> tuple[dict, np.ndarray]:
+    """Mede o modelo num conjunto (sem dropout e sem gradiente) e devolve métricas, perda e probabilidades."""
     model.eval()
     criterion = torch.nn.CrossEntropyLoss(reduction="sum")
     total_loss = 0.0
@@ -196,6 +209,7 @@ def predict(model, dataset: CachedDataset, batch_size: int) -> tuple[dict, np.nd
 
 
 def prediction_rows(dataset: CachedDataset, probabilities: np.ndarray) -> list[dict]:
+    """Monta uma linha por imagem com o caminho, a classe real, a prevista, a confiança e a probabilidade de cada classe."""
     predictions = probabilities.argmax(axis=1)
     return [
         {
