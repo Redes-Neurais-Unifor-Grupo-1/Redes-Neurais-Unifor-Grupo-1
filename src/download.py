@@ -10,7 +10,7 @@ EXPECTED_SHA256 = 'c060e8abfe5d6de0578ca15be1ed8ad0794a865d333c3473d53d1d9ad6e38
 
 def checksum(path):
 
-     """Essa função, calcula o SHA-256 do arquivo, lendo em blocos de 1 MB."""
+    """Essa função, calcula o SHA-256 do arquivo, lendo em blocos de 1 MB."""
 
     digest = hashlib.sha256()
     with path.open('rb') as stream:
@@ -20,7 +20,7 @@ def checksum(path):
 
 def main():
 
-     """Baixa o ZIP do dataset e confere o SHA-256. Se o arquivo já existe, só confere."""
+    """Baixa o ZIP do dataset e confere o SHA-256. Se o arquivo já existe, só confere."""
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path('.'))

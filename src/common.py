@@ -60,7 +60,7 @@ def atomic_torch_save(path: Path, data) -> None:
 
 
 def write_csv(path: Path, rows: list[dict], fieldnames=None) -> None:
-     """Grava um CSV com o mesmo cuidado: arquivo temporário e troca no final."""
+    """Grava um CSV com o mesmo cuidado: arquivo temporário e troca no final."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if fieldnames is None:
         fieldnames = list(rows[0]) if rows else []
